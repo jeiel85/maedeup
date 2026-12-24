@@ -107,8 +107,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() { sound.release(); super.onDestroy() }
 }
 
-private val WORDS = listOf("엉킨 줄도 한 가닥씩 풀려요.", "서두르지 않으면 매듭은 풀려요.", "줄은 제 길을 알고 있어요.", "하나를 옮기면 둘이 풀리기도 해요.", "오늘도 매듭 하나를 풀었어요.")
-
 private class Mote(var at: Offset, val speed: Offset, var life: Float, val size: Float, val beat: Float, val hue: Int)
 
 @Composable
@@ -248,7 +246,7 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
         AnimatedVisibility(finished, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter).padding(top = if (h / px >= 320) (top / px).dp else 0.dp).fillMaxWidth(side), enter = slideInVertically { it / 2 } + fadeIn()) {
             Column(Modifier.onSizeChanged { panel = it.height }.verticalScroll(rememberScrollState()).background(cloth.ground.copy(alpha = .94f)).padding(24.dp)) {
                 Text("줄 ${knot.links.size}가닥이\n모두 풀렸어요", color = cloth.ink, fontSize = 30.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-                Text("구슬을 ${untying.count}번 옮겨 풀었어요. " + WORDS[knot.number % WORDS.size], Modifier.padding(top = 8.dp, bottom = 20.dp), color = cloth.ink, fontSize = 16.sp)
+                Text("구슬을 ${untying.count}번 옮겨 풀었어요.", Modifier.padding(top = 8.dp, bottom = 20.dp), color = cloth.ink, fontSize = 16.sp)
                 Button(next, Modifier.widthIn(max = 360.dp).fillMaxWidth().height(56.dp), shape = RoundedCornerShape(28.dp), colors = ButtonDefaults.buttonColors(cloth.ink, cloth.ground)) { Text("다음 매듭으로", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             }
         }
