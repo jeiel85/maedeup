@@ -128,7 +128,8 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
     // How tall the panel of an undone knot is, and how far the board has moved up out of its way.
     var panel by remember { mutableIntStateOf(0) }
     var rise by remember { mutableFloatStateOf(if (untying.done) 1f else 0f) }
-    // How tall the bar of tools at the bottom really is: large type makes it taller than reckoned.
+    // How tall the bars at the top and at the bottom really are: large type makes them taller than reckoned.
+    var head by remember { mutableIntStateOf(0) }
     var foot by remember { mutableIntStateOf(0) }
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -137,10 +138,13 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
         // The bars stand beside the board only where the window is wide enough for a column of them; a window a little wider than tall keeps them above and below.
         val wide = w > h && w >= 500 * px; val bar = 60 * px; val gap = 16 * px
         val side = if (wide) maxOf(.42f, 300 * px / w).coerceAtMost(.62f) else 1f
-        val area = if (wide) Rect(gap, gap, w * (1f - side), h - gap) else Rect(gap, bar + 8 * px, w - gap, h - maxOf(bar, foot.toFloat()) - 16 * px)
-        val frame = remember(w, h, foot) { Frame.within(area) }
+        val top = maxOf(bar, head.toFloat())
+        val area = if (wide) Rect(gap, gap, w * (1f - side), h - gap) else Rect(gap, top + 8 * px, w - gap, h - maxOf(bar, foot.toFloat()) - 16 * px)
+        val frame = remember(w, h, head, foot) { Frame.within(area) }
+        // A drag goes on over a board that changes under it (the window is turned, or a bar grows): the gesture always asks for the board as it is now.
+        val board by androidx.compose.runtime.rememberUpdatedState(frame)
         // Where the undone knot lies: above the panel, where the panel would lie over it and leaves room enough.
-        val above = remember(w, h, panel, foot) { if (!wide && panel > 0 && h - panel - bar - 16 * px >= area.height * .45f) Frame.within(Rect(gap, bar + 8 * px, w - gap, h - panel - 12 * px)) else null }
+        val above = remember(w, h, panel, head, foot) { if (!wide && panel > 0 && h - panel - top - 16 * px >= area.height * .45f) Frame.within(Rect(gap, top + 8 * px, w - gap, h - panel - 12 * px)) else null }
 
         /** Where every bead lies, the one a finger holds lying where it is held. */
         fun lay(): List<Spot> = if (held in 0 until count) untying.lay.toMutableList().also { it[held] = grip } else untying.lay
@@ -165,32 +169,37 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
             }
         }
 
-        Canvas(Modifier.fillMaxSize().pointerInput(frame) {
+        Canvas(Modifier.fillMaxSize().pointerInput(px) {
             awaitEachGesture {
                 val down = awaitFirstDown(); if (finished || untying.done) return@awaitEachGesture
-                val bead = frame.beadAt(down.position, shown, maxOf(frame.bead * 1.6f, 24 * px)) ?: return@awaitEachGesture
-                down.consume(); var taken = false; val before = untying.crossings
+                val bead = board.beadAt(down.position, shown, maxOf(board.bead * 1.6f, 24 * px)) ?: return@awaitEachGesture
+                down.consume(); val before = untying.crossings
                 // The bead keeps under the finger the place it was caught at.
-                val hold = frame.at(shown[bead]) - down.position
+                val hold = board.at(shown[bead]) - down.position
                 grip = untying.at(bead); held = bead; version++
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    // A touch that the system takes away comes as a lift already used up: the bead is not moved for that.
-                    if (!change.pressed && change.isConsumed) taken = true
-                    val spot = frame.spot(change.position + hold)
-                    if (spot != grip) {
-                        grip = spot; shown[bead] = Offset(spot.x.toFloat(), spot.y.toFloat())
-                        val now = knot.crossings(lay())
-                        if (now != tangles) { if (now < tangles) sound.tok(.1f); tangles = now; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                // Where the bead is let go: nowhere when the touch is taken away, by the system or with this screen.
+                var end: Spot? = null
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        // A touch that the system takes away comes as a lift already used up: the bead is not moved for that.
+                        val taken = !change.pressed && change.isConsumed
+                        val spot = board.spot(change.position + hold)
+                        if (spot != grip) {
+                            grip = spot; shown[bead] = Offset(spot.x.toFloat(), spot.y.toFloat())
+                            val now = knot.crossings(lay())
+                            if (now != tangles) { if (now < tangles) sound.tok(.1f); tangles = now; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        }
+                        change.consume()
+                        if (!change.pressed) { if (!taken) end = grip; break }
                     }
-                    change.consume()
-                    if (!change.pressed) break
+                } finally {
+                    // Whatever ended the drag, the bead is held no more; one that was not moved after all glides back to where it lies.
+                    held = -1
+                    end?.let { if (untying.move(bead, it.x, it.y)) { if (untying.crossings < before) sound.place(untying.count) else sound.tok(.12f); save(untying.log) } }
+                    tangles = untying.crossings; version++
                 }
-                val end = grip; held = -1
-                if (!taken && untying.move(bead, end.x, end.y)) { if (untying.crossings < before) sound.place(untying.count) else sound.tok(.12f); save(untying.log) }
-                // A bead that was not moved after all glides back to where it lies.
-                tangles = untying.crossings; version++
             }
         }) {
             time; version
@@ -220,7 +229,7 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
                 })
             }
         }
-        Row(Modifier.align(Alignment.TopEnd).fillMaxWidth(side).height(60.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.align(Alignment.TopEnd).fillMaxWidth(side).heightIn(min = 60.dp).onSizeChanged { head = it.height }.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("${knot.number}번째 매듭", fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = cloth.ink, maxLines = 1, softWrap = false)
                 Text(if (finished) "다 풀렸어요 · ${cloth.name}" else "엉킨 곳 ${tangles} · ${cloth.name}", color = cloth.ink, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -236,7 +245,7 @@ private fun Play(untying: Untying, sound: Sound, soundOn: Boolean, setSound: () 
             Tool(Icons.Outlined.Lightbulb, "구슬 하나 풀어 주기", cloth.ink) { if (held < 0 && untying.help() != null) sent() }
         }
         // The panel stays under the top bar, so the sound and album buttons can still be pressed; a window too low for both gives the panel all of its height.
-        AnimatedVisibility(finished, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter).padding(top = if (h / px >= 320) 60.dp else 0.dp).fillMaxWidth(side), enter = slideInVertically { it / 2 } + fadeIn()) {
+        AnimatedVisibility(finished, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter).padding(top = if (h / px >= 320) (top / px).dp else 0.dp).fillMaxWidth(side), enter = slideInVertically { it / 2 } + fadeIn()) {
             Column(Modifier.onSizeChanged { panel = it.height }.verticalScroll(rememberScrollState()).background(cloth.ground.copy(alpha = .94f)).padding(24.dp)) {
                 Text("줄 ${knot.links.size}가닥이\n모두 풀렸어요", color = cloth.ink, fontSize = 30.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
                 Text("구슬을 ${untying.count}번 옮겨 풀었어요. " + WORDS[knot.number % WORDS.size], Modifier.padding(top = 8.dp, bottom = 20.dp), color = cloth.ink, fontSize = 16.sp)
